@@ -58,18 +58,26 @@ namespace Authentication.MockTests
         [InlineData("AAAA")]
         public void GarbageReturnsNull(string token) => Assert.Null(TokenService.EASDecrypt(Configurations.JWTToken.SignInKey, Iv, token));
 
+        /// <summary>
+        /// sign_in_token is no longer supported: every token gets the same answer.
+        /// </summary>
         [Theory]
-        [InlineData(ExpiredIn2000, "sign_in_token is expired")]
-        [InlineData(OtherUser, "sign_in_token is not valid")]
-        [InlineData(NoSeparator, "sign_in_token is not valid")]
-        [InlineData(WrongKey, "sign_in_token is not valid")]
-        public async Task CheckAccountRejects(string token, string error)
+        [InlineData(ValidUntil2100)]
+        [InlineData(ExpiredIn2000)]
+        [InlineData(OtherUser)]
+        [InlineData(NoSeparator)]
+        [InlineData(WrongKey)]
+        public async Task CheckAccountRefusesEveryToken(string token)
         {
-            var result = await new CheckAccount().Run(Request($"user_id={UserId}&sign_in_token={WebUtility.UrlEncode(token)}"), NullLogger.Instance);
-            var (status, body) = Read(result);
+            foreach (var source in new[] { "cognito", "whatsapp" })
+            {
+                var query = $"source={source}&email=user%40example.com&phone=61400000000&language=en&user_id={UserId}&sign_in_token={WebUtility.UrlEncode(token)}";
+                var (status, body) = Read(await new CheckAccount().Run(Request(query), NullLogger.Instance));
 
-            Assert.Equal(400, status);
-            Assert.Equal(error, (string)body["error"]);
+                Assert.Equal(400, status);
+                Assert.Equal("sign_in_token is expired", (string)body["error"]);
+                Assert.Null(body["passcode"]);
+            }
         }
     }
 }

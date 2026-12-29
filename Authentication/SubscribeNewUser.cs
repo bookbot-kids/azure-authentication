@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Authentication.Shared.Library;
 using Authentication.Shared.Services;
@@ -15,6 +16,16 @@ namespace Authentication
     /// </summary>
     public class SubscribeNewUser : BaseFunction
     {
+        /// <summary>
+        /// How long after an account is made it still counts as new. Names are asked for after the first sign-in, so
+        /// this leaves days for someone who stopped half way.
+        /// </summary>
+        static readonly TimeSpan NewAccountAge = TimeSpan.FromDays(7);
+
+        /// <summary>An account with no known age counts as new: a repeated welcome is better than a missing one.</summary>
+        public static bool IsNewAccount(DateTime? created, DateTime now) =>
+            created == null || created == default(DateTime) || now - created.Value.ToUniversalTime() < NewAccountAge;
+
         [Function("SubscribeNewUser")]
         public Task<IActionResult> RunFunction(
             [HttpTrigger(AuthorizationLevel.Function, "get", "post", Route = null)] HttpRequest req,
@@ -59,7 +70,16 @@ namespace Authentication
             string qrcodeUrl = null;
             try
             {
-                qrcodeUrl = await AnalyticsService.Instance.SubscribeNewUser(email, name, ipAddress, appId, language: language, country: country, os: os, userType: userType);
+                if (IsNewAccount(user.UserCreateDate, DateTime.UtcNow))
+                {
+                    qrcodeUrl = await AnalyticsService.Instance.SubscribeNewUser(email, name, ipAddress, appId, language: language, country: country, os: os, userType: userType);
+                }
+                else
+                {
+                    // The app calls this whenever it takes a sign-in for a new account. It is sometimes wrong, and a
+                    // teacher of two years must not get the welcome offer from each classroom tablet.
+                    log.LogInformation("SubscribeNewUser skipped the welcome steps for an existing account");
+                }
             }
             catch (System.Exception ex)
             {

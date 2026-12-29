@@ -62,48 +62,11 @@ namespace Authentication
             string gclid = req.Query["gclid"];
             string fbc = req.Query["fbc"];
 
-            var autoSignInTokenValid = false;
             if (!string.IsNullOrWhiteSpace(signInToken))
             {
-                string userId = req.Query["user_id"];
-                if (string.IsNullOrWhiteSpace(userId))
-                {
-                    return CreateErrorResponse("user_id is required with sign_in_token");
-                }
-
-                if (!TokenService.IsValidBase64(signInToken))
-                {
-                    return CreateErrorResponse("sign_in_token is not valid");
-                }
-
-                // validate token
-                var iv = userId.Substring(0, 16); // iv is first 16 characters from user id
-                var decrypted = TokenService.EASDecrypt(Configurations.JWTToken.SignInKey, iv, signInToken);
-                if(decrypted == null)
-                {
-                    return CreateErrorResponse("sign_in_token is not valid");
-                }
-
-                var parts = decrypted.Split(";");
-                if(parts.Length < 2)
-                {
-                    return CreateErrorResponse("sign_in_token is not valid");
-                }
-
-                if(userId != parts[0])
-                {
-                    return CreateErrorResponse("sign_in_token is not valid");
-                }
-
-                var timestamp = long.Parse(parts[1]);
-                DateTime expiryDate = DateTimeOffset.FromUnixTimeMilliseconds(timestamp).UtcDateTime;
-                if (DateTime.UtcNow > expiryDate)
-                {
-                    return CreateErrorResponse("sign_in_token is expired");
-                }
-
-                autoSignInTokenValid = true;
-
+                // sign_in_token is no longer supported. An old app that still sends one shows its usual "expired" message.
+                log.LogWarning("CheckAccount refused a retired sign_in_token");
+                return CreateErrorResponse("sign_in_token is expired");
             }
 
             switch (source)
@@ -122,7 +85,7 @@ namespace Authentication
                         }
 
                         bool requestPasscode = req.Query["request_passcode"] == "true";
-                        return await ProcessCognitoRequest(log, email, name, country, ipAddress, requestPasscode, language, appId, signInToken, autoSignInTokenValid, linkType, os, userType, gclid, fbc);
+                        return await ProcessCognitoRequest(log, email, name, country, ipAddress, requestPasscode, language, appId, linkType, os, userType, gclid, fbc);
                     }
                 case "whatsapp":
                     {
@@ -144,14 +107,14 @@ namespace Authentication
                         }
 
                         // log.LogInformation($"Check account for user {phone}, source: {source}");
-                        return await ProcessWhatsappRequest(log, phone, email, name, country, ipAddress, language, appId, signInToken, autoSignInTokenValid, linkType, os, userType, gclid, fbc);
+                        return await ProcessWhatsappRequest(log, phone, email, name, country, ipAddress, language, appId, linkType, os, userType, gclid, fbc);
                     }
                 default:
                     return CreateErrorResponse($"{email} has invalid source {source}");
             }
         }
 
-        private async Task<IActionResult> ProcessWhatsappRequest(ILogger log, string phone, string email, string name, string country, string ipAddress, string language, string appId, string signInToken, bool autoSignInTokenValid, string linkType, string os, string userType, string gclid, string fbc)
+        private async Task<IActionResult> ProcessWhatsappRequest(ILogger log, string phone, string email, string name, string country, string ipAddress, string language, string appId, string linkType, string os, string userType, string gclid, string fbc)
         {
             var user = await AWSService.Instance.FindUserByPhone(phone);
             var existing = true;
@@ -228,20 +191,6 @@ namespace Authentication
                 userEmail = accountEmail ?? userEmail;
             }
 
-            if(autoSignInTokenValid)
-            {
-                // check sign in token is in expired list
-                var currentTokens = AWSService.Instance.GetUserAttributeValue(user, "custom:tokens");
-                if (currentTokens?.Contains(signInToken) == true)
-                {
-                    return CreateErrorResponse("sign_in_token attribute is expired");
-                }
-
-                AWSService.Instance.RemoveAttribute(user, "custom:tokens");
-                var passcode = await AWSService.Instance.RequestPasscode(userEmail, language, appId: appId, phone: phone, sendType: "whatsapp", returnPasscode: true, linkType: linkType);
-                return new JsonResult(new { success = true, exist = existing, user, passcode }) { StatusCode = StatusCodes.Status200OK };
-            }
-
             // send passcode to whatsapp
             await AWSService.Instance.RequestPasscode(userEmail, language, appId: appId, phone: phone, sendType: "whatsapp", linkType: linkType);
             // log.LogInformation($"Send OTP into whatsapp {phone}");
@@ -250,7 +199,7 @@ namespace Authentication
             return new JsonResult(new { success = true, exist = existing, user }) { StatusCode = StatusCodes.Status200OK };
         }
 
-        private async Task<IActionResult> ProcessCognitoRequest(ILogger log, string email, string name, string country, string ipAddress, bool requestPasscode, string language, string appId, string signInToken, bool autoSignInTokenValid, string linkType, string os, string userType, string gclid, string fbc)
+        private async Task<IActionResult> ProcessCognitoRequest(ILogger log, string email, string name, string country, string ipAddress, bool requestPasscode, string language, string appId, string linkType, string os, string userType, string gclid, string fbc)
         {
             bool exist;
             Amazon.CognitoIdentityProvider.Model.UserType user;
@@ -318,20 +267,6 @@ namespace Authentication
                 await AWSService.Instance.UpdateUser(user.Username, updateParams, user.Enabled != true);
                 // log.LogInformation($"User ${email} exists, {ipAddress}, {country}");
 
-                if (autoSignInTokenValid)
-                {
-                    // check sign in token is in expired list
-                    var currentTokens = AWSService.Instance.GetUserAttributeValue(user, "custom:tokens");
-                    if (currentTokens?.Contains(signInToken) == true)
-                    {
-                        return CreateErrorResponse("sign_in_token attribute is expired");
-                    }
-
-                    AWSService.Instance.RemoveAttribute(user, "custom:tokens");
-                    var passcode = await AWSService.Instance.RequestPasscode(email, language, appId: appId, disableEmail: true, linkType: linkType);
-                    return new JsonResult(new { success = true, exist, user, passcode }) { StatusCode = StatusCodes.Status200OK };
-                }
-
                 if (requestPasscode)
                 {
                     await AWSService.Instance.RequestPasscode(email, language, appId: appId, linkType: linkType);
@@ -394,20 +329,6 @@ namespace Authentication
                 {
                     // log.LogInformation($"User ${email} is a test user, skip sending analytics");
                 }
-            }
-
-            if (autoSignInTokenValid)
-            {
-                // check sign in token is in expired list
-                var currentTokens = AWSService.Instance.GetUserAttributeValue(user, "custom:tokens");
-                if (currentTokens?.Contains(signInToken) == true)
-                {
-                    return CreateErrorResponse("sign_in_token attribute is expired");
-                }
-
-                AWSService.Instance.RemoveAttribute(user, "custom:tokens");
-                var passcode = await AWSService.Instance.RequestPasscode(email, language, appId: appId, disableEmail: true, linkType: linkType);
-                return new JsonResult(new { success = true, exist, user, passcode }) { StatusCode = StatusCodes.Status200OK };
             }
 
             if (requestPasscode)
