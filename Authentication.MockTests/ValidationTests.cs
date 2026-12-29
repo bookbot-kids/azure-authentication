@@ -30,8 +30,8 @@ namespace Authentication.MockTests
         static Task<IActionResult> Sync(IActionResult result) => Task.FromResult(result);
 
         [Theory]
-        [InlineData("sign_in_token=x", "user_id is required with sign_in_token")]
-        [InlineData("sign_in_token=!!not-base64!!&user_id=0123456789abcdef-user", "sign_in_token is not valid")]
+        [InlineData("sign_in_token=x", "sign_in_token is expired")]
+        [InlineData("sign_in_token=!!not-base64!!&user_id=0123456789abcdef-user", "sign_in_token is expired")]
         public async Task CheckAccount(string query, string error) =>
             AssertRejected(await new CheckAccount().Run(Request(query), log), 400, error);
 

@@ -35,6 +35,24 @@ namespace Authentication.MockTests
             Assert.Equal(2, FakeSendy.Calls(email));
         }
 
+        [Theory]
+        [InlineData(0, true)]
+        [InlineData(6, true)]
+        [InlineData(8, false)]
+        [InlineData(700, false)]
+        public void OnlyANewAccountGetsTheWelcomeSteps(int daysOld, bool isNew)
+        {
+            var now = new DateTime(2026, 12, 22, 0, 0, 0, DateTimeKind.Utc);
+            Assert.Equal(isNew, SubscribeNewUser.IsNewAccount(now.AddDays(-daysOld), now));
+        }
+
+        [Fact]
+        public void AnAccountOfUnknownAgeCountsAsNew()
+        {
+            Assert.True(SubscribeNewUser.IsNewAccount(null, DateTime.UtcNow));
+            Assert.True(SubscribeNewUser.IsNewAccount(default(DateTime), DateTime.UtcNow));
+        }
+
         [Fact]
         public void FailureLogLinesShareTheAlertText() =>
             Assert.Equal("Welcome flow failed", AnalyticsService.WelcomeFlowFailed);
